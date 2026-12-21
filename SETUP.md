@@ -24,7 +24,6 @@ Ports used in development:
 | `3000` | Next.js frontend. |
 | `3001` | Go gateway. |
 | `8000` | AI engine FastAPI. |
-| `50051` | AI engine gRPC reservation. |
 | `5432` | Postgres. |
 | `6379` | Redis. |
 | `8200` | Vault dev server. |
@@ -41,8 +40,8 @@ cd kaziAI
 ### Step 2: Create Environment Files
 
 ```bash
-cp deploy/.env.example .env
-cp ai_engine/.env.example ai_engine/.env
+cp deploy/env.example .env
+cp ai_engine/env.example ai_engine/.env
 ```
 
 Edit `.env` for the gateway and compose stack. Edit `ai_engine/.env` for direct AI engine runs. Never commit
@@ -64,7 +63,7 @@ either file.
 | `DATABASE_URL` | Yes | `postgres://postgres:postgres@postgres:5432/erpagent?sslmode=disable` | Use the compose service name inside Docker. |
 | `REDIS_URL` | Yes | `redis:6379` | Use `localhost:6379` outside Docker. |
 | `AI_ENGINE_URL` | Yes | `http://ai_engine:8000` | Use `http://localhost:8000` outside Docker. |
-| `AI_ENGINE_GRPC` | No | `ai_engine:50051` | Reserved. |
+| `AI_ENGINE_GRPC` | No | `ai_engine:50051` | Reserved; no gRPC listener or port exposure. |
 | `DEFAULT_ERP_TYPE` | No | `ODOO` | `MOCK` is safest for a first run. |
 | `INTERNAL_API_TOKEN` | Production | `openssl rand -hex 32` output | Shared gateway-to-AI secret. |
 | `SETTINGS_ENCRYPTION_KEY` | Production | `openssl rand -base64 32` output | Encrypts stored LLM keys. |
@@ -234,7 +233,7 @@ update their email from **Profile** in the workspace.
 
 1. Point a DNS `A`/`AAAA` record at the server.
 2. Open ports `80` and `443`.
-3. Copy `deploy/.env.example` to `.env` on the server.
+3. Copy `deploy/env.example` to `.env` on the server.
 4. Set `DOMAIN`, `ADMIN_EMAIL`, `DATABASE_URL`, `POSTGRES_PASSWORD`, `REDIS_URL`, `ODOO_*`,
    `INTERNAL_API_TOKEN`, and `SETTINGS_ENCRYPTION_KEY`.
 5. Start the stack.
@@ -318,7 +317,7 @@ docker build -t erpagent-frontend ./frontend
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
-| `docker compose up` fails on `ai_engine/.env` | The env file is missing. | `cp ai_engine/.env.example ai_engine/.env`. |
+| `docker compose up` fails on `ai_engine/.env` | The env file is missing. | `cp ai_engine/env.example ai_engine/.env`. |
 | Gateway exits in production | Postgres or Redis unavailable. | Check `docker compose ps` and logs; restore dependencies. |
 | `ADMIN_EMAIL` settings disabled | No admin email is configured. | Set `ADMIN_EMAIL` to the signed-in account email and restart. |
 | LLM settings save returns a warning | AI engine did not accept the push. | Check `AI_ENGINE_URL`, `INTERNAL_API_TOKEN`, and AI logs. |

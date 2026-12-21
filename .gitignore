@@ -3,12 +3,16 @@
 !/SETUP.md
 !/TESTING.md
 !/INTEGRATION.md
+!/DEPLOYMENT.md
+!/RUNBOOK.md
+!/DEVOPS_AUDIT.md
 __pycache__/
 node_modules/
 .venv/
 venv/
 .pytest_cache/
 .env
+.env.*
 tmp_bin
 .next/
 *.pyc
