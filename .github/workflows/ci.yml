@@ -243,8 +243,6 @@ jobs:
     name: deploy staging
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: [images, compose-validate, k8s-validate]
-    # Set here so environment-scoped variables resolve for the reusable workflow inputs.
-    environment: staging
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
@@ -263,7 +261,6 @@ jobs:
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.deploy_prod == true))
     needs: [images, deploy-staging]
-    environment: production
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
