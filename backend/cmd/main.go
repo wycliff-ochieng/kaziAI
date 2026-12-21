@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -62,6 +67,9 @@ func corsMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 // @BasePath /api/v1
 func main() {
 	cfg := config.LoadConfig()
+	// MIGRATE_ONLY runs the embedded idempotent migrations and exits; used by
+	// the pre-deploy Kubernetes Job.
+	migrateOnly := os.Getenv("MIGRATE_ONLY") == "1"
 
 	r := mux.NewRouter()
 
@@ -79,10 +87,12 @@ func main() {
 	// Single multiplexed WebSocket: chat stream + tenant activity (locked Q7).
 	// Tenant/conversation travel via query params (browsers can't set WS headers).
 	var chatStore realtime.Store = realtime.NewMemoryStore()
-	if rs, err := realtime.NewRedisStore(cfg.RedisURL); err != nil {
-		fatalInProduction(cfg, "Redis unavailable at %s (%v); refusing to use in-memory chat state", cfg.RedisURL, err)
-	} else {
-		chatStore = rs
+	if !migrateOnly {
+		if rs, err := realtime.NewRedisStore(cfg.RedisURL); err != nil {
+			fatalInProduction(cfg, "Redis unavailable at %s (%v); refusing to use in-memory chat state", cfg.RedisURL, err)
+		} else {
+			chatStore = rs
+		}
 	}
 
 	// Shared Postgres pool for audit + connectors (locked Q8/Q9).
@@ -142,6 +152,24 @@ func main() {
 		} else {
 			llmStore = ls
 		}
+	}
+
+	// Deep readiness check: Postgres and Redis must both respond.
+	var readyChecks []handlers.ReadyCheck
+	if pg != nil {
+		readyChecks = append(readyChecks, handlers.ReadyCheck{Name: "postgres", Ping: pg.PingContext})
+	}
+	if rs, ok := chatStore.(*realtime.RedisStore); ok {
+		readyChecks = append(readyChecks, handlers.ReadyCheck{Name: "redis", Ping: rs.Ping})
+	}
+	api.HandleFunc("/ready", handlers.Ready(readyChecks)).Methods(http.MethodGet)
+
+	if migrateOnly {
+		log.Printf("MIGRATE_ONLY set: migrations applied; exiting")
+		if pg != nil {
+			_ = pg.Close()
+		}
+		return
 	}
 
 	api.HandleFunc("/ws", handlers.ChatSocket(cfg, chatStore, auditStore, connStore, authStore, historyStore))
@@ -221,15 +249,34 @@ func main() {
 	protected.HandleFunc("/settings/llm/test", handlers.TestLLMSettings(llmStore, authStore, cfg)).Methods(http.MethodPost)
 
 	srv := &http.Server{
-		Handler:      r,
-		Addr:         ":" + cfg.Port,
-		WriteTimeout: 15 * time.Second,
-		ReadTimeout:  15 * time.Second,
+		Handler:           r,
+		Addr:              ":" + cfg.Port,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	if cfg.Environment == "production" && cfg.AdminEmail == "" {
 		log.Printf("WARNING: ADMIN_EMAIL is not set; deployment-wide AI model settings are disabled")
 	}
-	log.Printf("Starting ERPAgent Gateway (Gorilla Mux) on port %s", cfg.Port)
-	log.Fatal(srv.ListenAndServe())
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("Starting ERPAgent Gateway (Gorilla Mux) on port %s", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("gateway server failed: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Printf("Shutting down gateway")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("gateway shutdown error: %v", err)
+	}
 }

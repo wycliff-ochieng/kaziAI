@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.env.*
+tmp_bin
+docs
+tests
+*.md
+Dockerfile*
+.dockerignore

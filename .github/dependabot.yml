@@ -1,0 +1,33 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /frontend
+      - /backend
+      - /ai_engine
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip
+    directory: /ai_engine
+    schedule:
+      interval: weekly
+    # uv.lock is managed by uv; Dependabot reads pyproject.toml/lock.

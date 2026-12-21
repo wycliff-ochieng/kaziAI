@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: erpagent-gateway
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: erpagent
+    app.kubernetes.io/component: gateway
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: erpagent
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

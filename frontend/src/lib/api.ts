@@ -18,19 +18,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`;
-    try {
-      const payload = await res.json();
-      message = payload?.error || payload?.message || message;
-    } catch {
-      const text = await res.text();
-      if (text) message = text;
-    }
-    throw new Error(message);
-  }
+  // Read the body exactly once; Response streams cannot be consumed twice.
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  const text = await res.text();
+  let payload: unknown;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      if (!res.ok) {
+        throw new Error(text.trim().slice(0, 300) || `HTTP ${res.status}`);
+      }
+      throw new Error(`Unexpected non-JSON response (HTTP ${res.status})`);
+    }
+  }
+  if (!res.ok) {
+    const err = payload as { error?: string; message?: string } | undefined;
+    throw new Error(err?.error || err?.message || `HTTP ${res.status}`);
+  }
+  return payload as T;
 }
 
 export const apiGet = <T,>(path: string) => request<T>("GET", path);

@@ -1,4 +1,4 @@
-name: ci_publish
+name: ci
 
 on:
   push:
@@ -6,74 +6,267 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_prod:
+        description: Also deploy to production after staging
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a main/tag run that may be deploying; cancel stale PR runs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
-  BACKEND_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/erpagent-backend
-  AI_ENGINE_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/erpagent-ai-engine
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
 
 jobs:
-  test-ai-engine:
+  backend:
+    name: backend tests + scans
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ai_engine
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.14"
-      - run: uv sync --frozen
-      - run: uv run pytest -q
-
-  test-backend:
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
     defaults:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26.x"
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
       - run: go test ./...
+      - run: go vet ./...
+      - run: go build -trimpath -o /tmp/erpagent ./cmd/main.go
+      - name: Dependency scan (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+      - name: SAST (gosec)
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@latest
+          gosec -no-fail -fmt sarif -out "$GITHUB_WORKSPACE/gosec.sarif" ./...
+      - name: Upload Go SAST results
+        if: always() && hashFiles('gosec.sarif') != ''
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          sarif_file: gosec.sarif
+          category: gosec
 
-  publish:
-    needs: [test-ai-engine, test-backend]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+  ai-engine:
+    name: ai engine tests + scans
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        working-directory: ai_engine
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
-        id: backend-meta
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+      - name: Dependency scan (pip-audit)
+        run: uv run --with pip-audit pip-audit
+      - name: SAST (bandit)
+        run: uv run --with bandit bandit -r src -f sarif -o "$GITHUB_WORKSPACE/bandit.sarif" || true
+      - name: Upload Python SAST results
+        if: always() && hashFiles('bandit.sarif') != ''
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
-          images: ${{ env.BACKEND_IMAGE }}
+          sarif_file: bandit.sarif
+          category: bandit
+
+  frontend:
+    name: frontend build + audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Dependency audit (npm)
+        run: npm audit --audit-level=high
+
+  secret-scan:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  compose-validate:
+    name: compose validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DOMAIN: app.example.com
+      ADMIN_EMAIL: ci@example.com
+      POSTGRES_PASSWORD: ci-password
+      DATABASE_URL: postgres://postgres:ci-password@postgres:5432/erpagent?sslmode=disable
+      REDIS_URL: redis:6379
+      INTERNAL_API_TOKEN: ci-internal-token
+      SETTINGS_ENCRYPTION_KEY: ci-encryption-key
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker compose -f docker-compose.prod.yml config >/dev/null
+
+  k8s-validate:
+    name: kubernetes validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NAMESPACE: erpagent
+      DOMAIN: app.example.com
+      FRONTEND_IMAGE: ghcr.io/example/erpagent-frontend:ci
+      GATEWAY_IMAGE: ghcr.io/example/erpagent-gateway:ci
+      AI_IMAGE: ghcr.io/example/erpagent-ai:ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        with:
+          version: v1.31.0
+      - name: Render manifests
+        run: ./deploy/render-manifests.sh /tmp/rendered
+      - name: Dry-run apply
+        run: |
+          while IFS= read -r file; do
+            kubectl apply --dry-run=client --validate=false -f "$file" >/dev/null
+          done < <(find /tmp/rendered -name '*.yaml' | sort)
+      - name: Validate manifest schemas
+        run: |
+          files=$(cd /tmp/rendered && find . -name '*.yaml' | sort | sed 's|^\./|/manifests/|')
+          # shellcheck disable=SC2086 - file paths contain no spaces
+          docker run --rm -v /tmp/rendered:/manifests \
+            ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e \
+            -strict -summary $files
+
+  images:
+    name: build and scan ${{ matrix.name }}
+    needs: [backend, ai-engine, frontend, secret-scan, compose-validate, k8s-validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: frontend
+            context: ./frontend
+            image: erpagent-frontend
+          - name: gateway
+            context: ./backend
+            image: erpagent-gateway
+          - name: ai-engine
+            context: ./ai_engine
+            image: erpagent-ai
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - id: tag
+        run: echo "tag=sha-$(echo "${GITHUB_SHA}" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
           tags: |
-            type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
             type=ref,event=tag
-      - uses: docker/metadata-action@v5
-        id: ai-meta
+      - name: Build image (load locally, no push yet)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          images: ${{ env.AI_ENGINE_IMAGE }}
-          tags: |
-            type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=tag
-      - uses: docker/build-push-action@v6
+          context: ${{ matrix.context }}
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Scan image before push
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          context: ./backend
-          push: true
-          tags: ${{ steps.backend-meta.outputs.tags }}
-          labels: ${{ steps.backend-meta.outputs.labels }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: ./ai_engine
-          push: true
-          tags: ${{ steps.ai-meta.outputs.tags }}
-          labels: ${{ steps.ai-meta.outputs.labels }}
+          image-ref: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:${{ steps.tag.outputs.tag }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          cache: true
+      - name: Push scanned image
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
+            [ -n "$tag" ] && docker push "$tag"
+          done
+
+  deploy-staging:
+    name: deploy staging
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [images, compose-validate, k8s-validate]
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      namespace: ${{ vars.STAGING_NAMESPACE || 'erpagent-staging' }}
+      domain: ${{ vars.STAGING_DOMAIN }}
+      app_url: ${{ vars.STAGING_URL }}
+      image_tag: ${{ needs.images.outputs.tag }}
+    secrets:
+      kube_config: ${{ secrets.STAGING_KUBE_CONFIG }}
+
+  deploy-production:
+    name: deploy production
+    if: |
+      always() && needs.images.result == 'success' &&
+      (needs.deploy-staging.result == 'success' || needs.deploy-staging.result == 'skipped') &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy_prod == true))
+    needs: [images, deploy-staging]
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      namespace: ${{ vars.PROD_NAMESPACE || 'erpagent' }}
+      domain: ${{ vars.PROD_DOMAIN }}
+      app_url: ${{ vars.PROD_URL }}
+      image_tag: ${{ needs.images.outputs.tag }}
+    secrets:
+      kube_config: ${{ secrets.PROD_KUBE_CONFIG }}

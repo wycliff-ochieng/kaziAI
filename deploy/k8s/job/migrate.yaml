@@ -1,0 +1,62 @@
+# Runs the gateway's embedded idempotent migrations before a rollout.
+# Matches the backend image entrypoint with MIGRATE_ONLY=1, which applies all
+# CREATE TABLE IF NOT EXISTS statements and exits without starting the server.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: erpagent-migrate
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: erpagent
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: erpagent
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: erpagent
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ${GATEWAY_IMAGE}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: erpagent-config
+            - secretRef:
+                name: erpagent-secrets
+          env:
+            - name: MIGRATE_ONLY
+              value: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

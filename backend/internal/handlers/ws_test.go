@@ -328,4 +328,7 @@ func TestChatSocketPersistsHistoryForSessionUser(t *testing.T) {
 	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
 		t.Fatalf("expected persisted user+assistant messages, got %#v", msgs)
 	}
+	if !strings.Contains(string(msgs[1].Blocks), `"type":"table"`) {
+		t.Fatalf("expected persisted assistant table block, got %s", msgs[1].Blocks)
+	}
 }

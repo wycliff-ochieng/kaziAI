@@ -49,6 +49,7 @@ type StoredMessage = {
   id: number;
   role: "user" | "assistant";
   content: string;
+  blocks?: UIBlock[];
   created_at: string;
 };
 
@@ -161,7 +162,7 @@ export default function WorkspacePage() {
         id: turnSeq++,
         role: m.role === "user" ? "user" : "assistant",
         text: m.content,
-        blocks: [],
+        blocks: m.blocks ?? [],
         pending: false,
       }));
       setTurns(mapped);
@@ -489,7 +490,7 @@ export default function WorkspacePage() {
                     : { payload: null, display: t.text || "" };
                 return (
                 <div key={t.id} className={`flex ${t.role === "user" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[85%] space-y-2 ${t.role === "user" ? "" : "w-full"}`}>
+                  <div className={`max-w-[85%] space-y-1.5 ${t.role === "user" ? "" : "w-full"}`}>
                     {payload && payload.ui_component === "DATA_TABLE" && (
                       <GenerativeDataTable
                         title={payload.title || "Results"}
@@ -505,13 +506,13 @@ export default function WorkspacePage() {
                     )}
                     {display && t.role === "assistant" && (
                       <div
-                        className={`inline-block w-full rounded-xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
+                        className={`inline-block w-full rounded-xl px-3.5 py-2 text-sm leading-snug whitespace-pre-wrap ${
                           t.error
                             ? "border border-rose-200 bg-rose-50 text-rose-700"
                             : "border border-slate-200 bg-slate-50 text-slate-800"
                         }`}
                       >
-                        <div className="prose prose-sm prose-slate max-w-none whitespace-pre-wrap [&_table]:w-full [&_table]:text-xs">
+                        <div className="prose prose-sm prose-slate max-w-none whitespace-pre-wrap [&_p]:my-0 [&_p]:leading-snug [&_ul]:my-0 [&_ol]:my-0 [&_li]:my-0 [&_li]:leading-snug [&_table]:w-full [&_table]:text-xs">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>{display}</ReactMarkdown>
                         </div>
                       </div>

@@ -3,6 +3,7 @@ package chathistory
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -36,17 +37,22 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     conversation_id TEXT NOT NULL,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     FOREIGN KEY (tenant_id, conversation_id) REFERENCES chat_conversations(tenant_id, id) ON DELETE CASCADE
 );
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS blocks JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(tenant_id, conversation_id, id);
 `)
 	return err
 }
 
-func (s *PostgresStore) AppendMessage(ctx context.Context, tenantID, userID, conversationID, role, content string) error {
+func (s *PostgresStore) AppendMessage(ctx context.Context, tenantID, userID, conversationID, role, content string, blocks json.RawMessage) error {
 	if conversationID == "" {
 		return ErrNotFound
+	}
+	if len(blocks) == 0 {
+		blocks = json.RawMessage("[]")
 	}
 	title := conversationTitle(role, content)
 	res, err := s.db.ExecContext(ctx, `
@@ -68,12 +74,12 @@ WHERE chat_conversations.user_id = EXCLUDED.user_id`,
 		return ErrNotFound
 	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO chat_messages (tenant_id, conversation_id, role, content)
-SELECT $1, $2, $3, $4
+INSERT INTO chat_messages (tenant_id, conversation_id, role, content, blocks)
+SELECT $1, $2, $3, $4, $5::jsonb
 WHERE EXISTS (
     SELECT 1 FROM chat_conversations
-    WHERE tenant_id = $1 AND id = $2 AND user_id = $5
-)`, tenantID, conversationID, role, content, userID)
+    WHERE tenant_id = $1 AND id = $2 AND user_id = $6
+)`, tenantID, conversationID, role, content, string(blocks), userID)
 	return err
 }
 
@@ -116,7 +122,7 @@ SELECT 1 FROM chat_conversations WHERE tenant_id = $1 AND id = $2 AND user_id = 
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, role, content, created_at FROM chat_messages
+SELECT id, role, content, blocks, created_at FROM chat_messages
 WHERE tenant_id = $1 AND conversation_id = $2 ORDER BY id ASC`, tenantID, conversationID)
 	if err != nil {
 		return nil, err
@@ -125,9 +131,14 @@ WHERE tenant_id = $1 AND conversation_id = $2 ORDER BY id ASC`, tenantID, conver
 	out := make([]Message, 0)
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt); err != nil {
+		var blocks []byte
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &blocks, &m.CreatedAt); err != nil {
 			return nil, err
 		}
+		if len(blocks) == 0 {
+			blocks = []byte("[]")
+		}
+		m.Blocks = json.RawMessage(blocks)
 		out = append(out, m)
 	}
 	return out, rows.Err()

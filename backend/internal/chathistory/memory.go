@@ -2,6 +2,7 @@ package chathistory
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"sync"
@@ -29,9 +30,12 @@ func memoryKey(tenantID, conversationID string) string {
 	return tenantID + "|" + conversationID
 }
 
-func (m *MemoryStore) AppendMessage(_ context.Context, tenantID, userID, conversationID, role, content string) error {
+func (m *MemoryStore) AppendMessage(_ context.Context, tenantID, userID, conversationID, role, content string, blocks json.RawMessage) error {
 	if conversationID == "" {
 		return ErrNotFound
+	}
+	if len(blocks) == 0 {
+		blocks = json.RawMessage("[]")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -56,6 +60,7 @@ func (m *MemoryStore) AppendMessage(_ context.Context, tenantID, userID, convers
 		ID:        conv.nextID,
 		Role:      role,
 		Content:   content,
+		Blocks:    append(json.RawMessage(nil), blocks...),
 		CreatedAt: time.Now().UTC(),
 	})
 	conv.conversation.UpdatedAt = time.Now().UTC()

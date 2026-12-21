@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -184,5 +186,58 @@ func TestHandleChatServesCustomersThroughMockAIEngine(t *testing.T) {
 	}
 	if chat.Status != "success" {
 		t.Errorf("expected success status, got %s", chat.Status)
+	}
+}
+
+func TestReadyReportsDependencyStatus(t *testing.T) {
+	ok := func(context.Context) error { return nil }
+	fail := func(context.Context) error { return errors.New("connection refused") }
+
+	cases := []struct {
+		name       string
+		checks     []ReadyCheck
+		wantCode   int
+		wantStatus string
+	}{
+		{
+			name:       "all dependencies up",
+			checks:     []ReadyCheck{{Name: "postgres", Ping: ok}, {Name: "redis", Ping: ok}},
+			wantCode:   http.StatusOK,
+			wantStatus: "ready",
+		},
+		{
+			name:       "one dependency down",
+			checks:     []ReadyCheck{{Name: "postgres", Ping: ok}, {Name: "redis", Ping: fail}},
+			wantCode:   http.StatusServiceUnavailable,
+			wantStatus: "not_ready",
+		},
+		{
+			name:       "no checks means ready",
+			checks:     nil,
+			wantCode:   http.StatusOK,
+			wantStatus: "ready",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil)
+			rec := httptest.NewRecorder()
+			Ready(tc.checks)(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("expected %d, got %d body %s", tc.wantCode, rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Status string            `json:"status"`
+				Checks map[string]string `json:"checks"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatalf("decode failed: %v", err)
+			}
+			if body.Status != tc.wantStatus {
+				t.Errorf("expected status %q, got %q", tc.wantStatus, body.Status)
+			}
+		})
 	}
 }

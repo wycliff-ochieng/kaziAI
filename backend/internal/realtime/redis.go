@@ -11,9 +11,10 @@ import (
 
 // RedisStore is a shared Store backed by Redis: pending actions + windowed
 // history in keys, activity fan-out over pub/sub. Key layout:
-//   erp:pending:{tenant}:{conv}  (JSON PendingAction, TTL 30m)
-//   erp:hist:{tenant}:{conv}     (list of JSON HistoryMsg, trimmed to 20)
-//   erp:activity:{tenant}        (pub/sub channel of JSON ActivityEvent)
+//
+//	erp:pending:{tenant}:{conv}  (JSON PendingAction, TTL 30m)
+//	erp:hist:{tenant}:{conv}     (list of JSON HistoryMsg, trimmed to 20)
+//	erp:activity:{tenant}        (pub/sub channel of JSON ActivityEvent)
 type RedisStore struct {
 	rdb      *redis.Client
 	histSize int64
@@ -28,6 +29,11 @@ func NewRedisStore(addr string) (*RedisStore, error) {
 		return nil, fmt.Errorf("redis ping %s failed: %w", addr, err)
 	}
 	return &RedisStore{rdb: rdb, histSize: 20, pending: 30 * time.Minute}, nil
+}
+
+// Ping reports whether Redis is reachable.
+func (s *RedisStore) Ping(ctx context.Context) error {
+	return s.rdb.Ping(ctx).Err()
 }
 
 func redisPendingKey(tenantID, conversationID string) string {

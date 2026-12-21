@@ -49,7 +49,6 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgres://postgres:change-me@postgres:5432/erpagent?sslmode=disable}
       - REDIS_URL=${REDIS_URL:-redis:6379}
       - AI_ENGINE_URL=http://ai_engine:8000
-      - AI_ENGINE_GRPC=ai_engine:50051
       - DEFAULT_ERP_TYPE=${DEFAULT_ERP_TYPE:-ODOO}
       - ODOO_URL=${ODOO_URL:-}
       - ODOO_DB=${ODOO_DB:-}
@@ -88,7 +87,6 @@ services:
       - LLM_MAX_TOKENS=${LLM_MAX_TOKENS:-400}
     expose:
       - "8000"
-      - "50051"
     depends_on:
       - go_backend
     networks:

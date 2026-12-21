@@ -13,7 +13,6 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/erpagent?sslmode=disable}
       - REDIS_URL=${REDIS_URL:-redis:6379}
       - AI_ENGINE_URL=http://ai_engine:8000
-      - AI_ENGINE_GRPC=ai_engine:50051
       - DEFAULT_ERP_TYPE=${DEFAULT_ERP_TYPE:-ODOO}
       - ODOO_URL=${ODOO_URL:-}
       - ODOO_DB=${ODOO_DB:-}
@@ -39,7 +38,6 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8001:8000" # FastAPI
-      - "50051:50051" # gRPC
     environment:
       - ENVIRONMENT=development
       - BACKEND_API_URL=http://go_backend:3000

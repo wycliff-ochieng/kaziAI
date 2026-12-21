@@ -200,7 +200,7 @@ func processChatTurn(ctx context.Context, cfg *config.Config, store realtime.Sto
 	}
 	_ = store.AppendHistory(ctx, tenantID, conversationID, "user", text)
 	if historyStore != nil && userID != "" && userID != "dev" && userID != "service" {
-		_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "user", text)
+		_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "user", text, nil)
 	}
 
 	// Conversational approval first: deterministic, no LLM ambiguity on money.
@@ -316,7 +316,7 @@ func processPendingDecision(ctx context.Context, cfg *config.Config, store realt
 	if !affirm {
 		_ = store.AppendHistory(ctx, tenantID, conversationID, "assistant", "Discarded the pending action.")
 		if historyStore != nil && userID != "" && userID != "dev" && userID != "service" {
-			_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "assistant", "Discarded the pending action.")
+			_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "assistant", "Discarded the pending action.", nil)
 		}
 		appendAudit(ctx, auditStore, tenantID, conversationID, pending.Prompt, heldIntentType(pending), "", "rejected")
 		send(realtime.EventText, "Discarded. Nothing was executed — tell me what you'd like instead.", nil)
@@ -363,9 +363,17 @@ func processPendingDecision(ctx context.Context, cfg *config.Config, store realt
 // finishChatTurn streams text + ui blocks, holds pending approvals in Redis,
 // writes the immutable audit row, and publishes lean activity events.
 func finishChatTurn(ctx context.Context, store realtime.Store, auditStore audit.Store, historyStore chathistory.Store, send func(string, string, []realtime.UIBlock), tenantID, userID, conversationID, prompt string, parsed *ParsedIntentResponse, resp *ChatResponse) {
+	blocks := uiBlocksForChat(resp)
+	blocksJSON := json.RawMessage("[]")
+	if len(blocks) > 0 {
+		if raw, err := json.Marshal(blocks); err == nil {
+			blocksJSON = raw
+		}
+	}
+
 	_ = store.AppendHistory(ctx, tenantID, conversationID, "assistant", resp.Message)
 	if historyStore != nil && userID != "" && userID != "dev" && userID != "service" {
-		_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "assistant", resp.Message)
+		_ = historyStore.AppendMessage(ctx, tenantID, userID, conversationID, "assistant", resp.Message, blocksJSON)
 	}
 
 	approval := "none"
@@ -396,7 +404,7 @@ func finishChatTurn(ctx context.Context, store realtime.Store, auditStore audit.
 	}
 
 	send(realtime.EventText, resp.Message, nil)
-	if blocks := uiBlocksForChat(resp); len(blocks) > 0 {
+	if len(blocks) > 0 {
 		send(realtime.EventUI, "", blocks)
 	}
 

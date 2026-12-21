@@ -2,6 +2,7 @@ package chathistory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -18,14 +19,15 @@ type Conversation struct {
 }
 
 type Message struct {
-	ID        int64     `json:"id"`
-	Role      string    `json:"role"`
-	Content   string    `json:"content"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        int64           `json:"id"`
+	Role      string          `json:"role"`
+	Content   string          `json:"content"`
+	Blocks    json.RawMessage `json:"blocks"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 type Store interface {
-	AppendMessage(ctx context.Context, tenantID, userID, conversationID, role, content string) error
+	AppendMessage(ctx context.Context, tenantID, userID, conversationID, role, content string, blocks json.RawMessage) error
 	ListConversations(ctx context.Context, tenantID, userID string, limit int) ([]Conversation, error)
 	GetMessages(ctx context.Context, tenantID, userID, conversationID string) ([]Message, error)
 	DeleteConversation(ctx context.Context, tenantID, userID, conversationID string) error

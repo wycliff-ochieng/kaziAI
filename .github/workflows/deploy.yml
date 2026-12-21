@@ -1,0 +1,126 @@
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      namespace:
+        required: true
+        type: string
+      domain:
+        required: true
+        type: string
+      app_url:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+    secrets:
+      kube_config:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  deploy:
+    name: deploy ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.app_url }}
+    # Serialize deployments to the same environment; never cancel an in-flight rollout.
+    concurrency:
+      group: deploy-${{ inputs.environment }}-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        with:
+          version: v1.31.0
+
+      - name: Configure kubeconfig
+        env:
+          KUBE_CONFIG: ${{ secrets.kube_config }}
+        run: |
+          mkdir -p ~/.kube
+          printf '%s' "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Render manifests
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DOMAIN: ${{ inputs.domain }}
+          FRONTEND_IMAGE: ${{ env.IMAGE_PREFIX }}/erpagent-frontend:${{ inputs.image_tag }}
+          GATEWAY_IMAGE: ${{ env.IMAGE_PREFIX }}/erpagent-gateway:${{ inputs.image_tag }}
+          AI_IMAGE: ${{ env.IMAGE_PREFIX }}/erpagent-ai:${{ inputs.image_tag }}
+        run: ./deploy/render-manifests.sh .rendered
+
+      - name: Apply base resources
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: kubectl apply -f .rendered/namespace -f .rendered/configmap -f .rendered/serviceaccount
+
+      - name: Run database migrations
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl delete job erpagent-migrate -n "$NAMESPACE" --ignore-not-found
+          kubectl apply -f .rendered/job
+          kubectl wait --for=condition=complete --timeout=300s -n "$NAMESPACE" job/erpagent-migrate
+
+      - name: Roll out workloads
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl apply -f .rendered/networkpolicy -f .rendered/service -f .rendered/deployment \
+            -f .rendered/horizontalpodautoscaler -f .rendered/poddisruptionbudget -f .rendered/ingress
+          pids=()
+          for d in erpagent-gateway erpagent-frontend erpagent-ai; do
+            kubectl rollout status "deployment/$d" -n "$NAMESPACE" --timeout=300s &
+            pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          exit "$rc"
+
+      - name: Smoke test
+        env:
+          APP_URL: ${{ inputs.app_url }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 3 "$APP_URL/api/v1/health"
+          curl -fsS --retry 5 --retry-delay 3 "$APP_URL/api/v1/ready"
+          curl -fsS --retry 5 --retry-delay 3 -o /dev/null "$APP_URL/"
+
+      - name: Rollback on failure
+        if: failure()
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          for d in erpagent-gateway erpagent-frontend erpagent-ai; do
+            kubectl rollout undo "deployment/$d" -n "$NAMESPACE" || true
+          done
+          pids=()
+          for d in erpagent-gateway erpagent-frontend erpagent-ai; do
+            kubectl rollout status "deployment/$d" -n "$NAMESPACE" --timeout=180s &
+            pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait "$p" || true; done
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### Deployed to ${{ inputs.environment }}"
+            echo ""
+            echo "- Image tag: \`${{ inputs.image_tag }}\`"
+            echo "- Namespace: \`${{ inputs.namespace }}\`"
+            echo "- URL: ${{ inputs.app_url }}"
+          } >> "$GITHUB_STEP_SUMMARY"

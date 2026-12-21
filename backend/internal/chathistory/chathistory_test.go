@@ -2,6 +2,7 @@ package chathistory
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -9,13 +10,14 @@ func TestMemoryStoreConversationLifecycle(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemoryStore()
 
-	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_1", "user", "Show my open orders"); err != nil {
+	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_1", "user", "Show my open orders", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_1", "assistant", "Here are your orders."); err != nil {
+	blocks := json.RawMessage(`[{"type":"table","props":{"rows":[{"name":"SO0001"}]}}]`)
+	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_1", "assistant", "Here are your orders.", blocks); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_2", "user", "Show vendors"); err != nil {
+	if err := store.AppendMessage(ctx, "tenant_a", "user_1", "conv_2", "user", "Show vendors", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -33,6 +35,12 @@ func TestMemoryStoreConversationLifecycle(t *testing.T) {
 	}
 	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
 		t.Fatalf("unexpected messages: %#v", msgs)
+	}
+	if string(msgs[0].Blocks) != "[]" {
+		t.Fatalf("user blocks = %s, want []", msgs[0].Blocks)
+	}
+	if string(msgs[1].Blocks) != string(blocks) {
+		t.Fatalf("assistant blocks = %s, want %s", msgs[1].Blocks, blocks)
 	}
 	if list[0].Title == "" || list[0].Title == "New conversation" {
 		t.Fatalf("expected a title, got %q", list[0].Title)
