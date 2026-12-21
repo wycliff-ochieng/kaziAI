@@ -88,7 +88,11 @@ func main() {
 	// Tenant/conversation travel via query params (browsers can't set WS headers).
 	var chatStore realtime.Store = realtime.NewMemoryStore()
 	if !migrateOnly {
-		if rs, err := realtime.NewRedisStore(cfg.RedisURL); err != nil {
+		redisAttempts := 1
+		if cfg.Environment == "production" {
+			redisAttempts = 30
+		}
+		if rs, err := realtime.NewRedisStoreWithRetry(cfg.RedisURL, redisAttempts); err != nil {
 			fatalInProduction(cfg, "Redis unavailable at %s (%v); refusing to use in-memory chat state", cfg.RedisURL, err)
 		} else {
 			chatStore = rs

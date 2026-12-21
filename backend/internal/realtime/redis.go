@@ -22,13 +22,31 @@ type RedisStore struct {
 }
 
 func NewRedisStore(addr string) (*RedisStore, error) {
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		return nil, fmt.Errorf("redis ping %s failed: %w", addr, err)
+	return NewRedisStoreWithRetry(addr, 1)
+}
+
+// NewRedisStoreWithRetry pings Redis up to attempts times (one second apart)
+// before giving up. Production uses this because NetworkPolicy rules for a new
+// pod IP can briefly refuse the first connection.
+func NewRedisStoreWithRetry(addr string, attempts int) (*RedisStore, error) {
+	if attempts < 1 {
+		attempts = 1
 	}
-	return &RedisStore{rdb: rdb, histSize: 20, pending: 30 * time.Minute}, nil
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	var pingErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		pingErr = rdb.Ping(ctx).Err()
+		cancel()
+		if pingErr == nil {
+			return &RedisStore{rdb: rdb, histSize: 20, pending: 30 * time.Minute}, nil
+		}
+		if attempt+1 < attempts {
+			time.Sleep(time.Second)
+		}
+	}
+	_ = rdb.Close()
+	return nil, fmt.Errorf("redis ping %s failed: %w", addr, pingErr)
 }
 
 // Ping reports whether Redis is reachable.
