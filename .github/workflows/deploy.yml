@@ -73,7 +73,7 @@ jobs:
       - name: Apply base resources
         env:
           NAMESPACE: ${{ inputs.namespace }}
-        run: kubectl apply -f .rendered/configmap -f .rendered/serviceaccount
+        run: kubectl apply -f .rendered/configmap -f .rendered/serviceaccount -f .rendered/networkpolicy
 
       - name: Apply datastores
         env:
@@ -101,7 +101,7 @@ jobs:
         env:
           NAMESPACE: ${{ inputs.namespace }}
         run: |
-          kubectl apply -f .rendered/networkpolicy -f .rendered/service -f .rendered/deployment \
+          kubectl apply -f .rendered/service -f .rendered/deployment \
             -f .rendered/horizontalpodautoscaler -f .rendered/poddisruptionbudget -f .rendered/ingress
           pids=()
           for d in erpagent-gateway erpagent-frontend erpagent-ai; do
