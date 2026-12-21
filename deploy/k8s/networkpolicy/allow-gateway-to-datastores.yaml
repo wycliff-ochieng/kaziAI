@@ -16,9 +16,16 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: erpagent
-              app.kubernetes.io/component: gateway
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - erpagent
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - gateway
+                  - migrate
       ports:
         - protocol: TCP
           port: 5432
