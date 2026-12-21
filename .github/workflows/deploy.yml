@@ -63,10 +63,31 @@ jobs:
           AI_IMAGE: ${{ env.IMAGE_PREFIX }}/erpagent-ai:${{ inputs.image_tag }}
         run: ./deploy/render-manifests.sh .rendered
 
+      - name: Check prerequisites
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl get namespace "$NAMESPACE" >/dev/null
+          kubectl get secret erpagent-secrets -n "$NAMESPACE" >/dev/null
+
       - name: Apply base resources
         env:
           NAMESPACE: ${{ inputs.namespace }}
-        run: kubectl apply -f .rendered/namespace -f .rendered/configmap -f .rendered/serviceaccount
+        run: kubectl apply -f .rendered/configmap -f .rendered/serviceaccount
+
+      - name: Apply datastores
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          kubectl apply -f .rendered/datastore
+          pids=()
+          for s in erpagent-postgres erpagent-redis; do
+            kubectl rollout status "statefulset/$s" -n "$NAMESPACE" --timeout=180s &
+            pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          exit "$rc"
 
       - name: Run database migrations
         env:

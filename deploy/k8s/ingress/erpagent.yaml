@@ -4,13 +4,11 @@ metadata:
   name: erpagent
   namespace: ${NAMESPACE}
   annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # Works on k3s (Traefik + cert-manager). On ingress-nginx these annotations
+    # are ignored; add nginx.ingress.kubernetes.io/* annotations if you use it.
+    cert-manager.io/cluster-issuer: ${CLUSTER_ISSUER}
 spec:
-  ingressClassName: nginx
+  ingressClassName: ${INGRESS_CLASS}
   tls:
     - hosts:
         - ${DOMAIN}
