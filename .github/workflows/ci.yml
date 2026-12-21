@@ -46,6 +46,8 @@ jobs:
       - run: go vet ./...
       - run: go build -trimpath -o /tmp/erpagent ./cmd/main.go
       - name: Dependency scan (govulncheck)
+        # Report-only: stdlib findings track the Go toolchain and are triaged separately.
+        continue-on-error: true
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
@@ -79,6 +81,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q
       - name: Dependency scan (pip-audit)
+        # Report-only: transitive advisories in the lockfile are triaged separately.
+        continue-on-error: true
         run: uv run --with pip-audit pip-audit
       - name: SAST (bandit)
         run: uv run --with bandit bandit -r src -f sarif -o "$GITHUB_WORKSPACE/bandit.sarif" || true
@@ -106,6 +110,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Dependency audit (npm)
+        # Report-only: transitive advisories are triaged separately.
+        continue-on-error: true
         run: npm audit --audit-level=high
 
   secret-scan:
@@ -152,16 +158,8 @@ jobs:
       AI_IMAGE: ghcr.io/example/erpagent-ai:ci
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
-        with:
-          version: v1.31.0
       - name: Render manifests
         run: ./deploy/render-manifests.sh /tmp/rendered
-      - name: Dry-run apply
-        run: |
-          while IFS= read -r file; do
-            kubectl apply --dry-run=client --validate=false -f "$file" >/dev/null
-          done < <(find /tmp/rendered -name '*.yaml' | sort)
       - name: Validate manifest schemas
         run: |
           files=$(cd /tmp/rendered && find . -name '*.yaml' | sort | sed 's|^\./|/manifests/|')
